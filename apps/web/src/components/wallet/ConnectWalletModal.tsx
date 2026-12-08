@@ -116,11 +116,12 @@ export function ConnectWalletModal({
   const keplr = useKeplrWallet();
   const keplrDescriptor = useMemo(() => getWalletsByEcosystem('COSMOS')[0], []);
 
+  const refreshKeplrDetection = keplr.refreshDetection;
   useEffect(() => {
     if (open) {
-      keplr.refreshDetection();
+      refreshKeplrDetection();
     }
-  }, [open, keplr]);
+  }, [open, refreshKeplrDetection]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

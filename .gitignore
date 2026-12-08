@@ -33,3 +33,10 @@ coverage/
 # Local PostgreSQL backups
 backups/
 *.dump
+
+# Extra safety
+.env.production
+.env.development
+*.pem
+*.key
+.vercel/

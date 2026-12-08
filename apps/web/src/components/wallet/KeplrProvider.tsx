@@ -105,7 +105,9 @@ export function KeplrProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === 'undefined') return false;
     const hasKeplr = Boolean(window.keplr);
     const hasLeap = Boolean(window.leap);
-    setDetectedProviders({ keplr: hasKeplr, leap: hasLeap });
+    setDetectedProviders((prev) =>
+      prev.keplr === hasKeplr && prev.leap === hasLeap ? prev : { keplr: hasKeplr, leap: hasLeap },
+    );
     const present = hasKeplr || hasLeap;
     setDetected(present);
     return present;
