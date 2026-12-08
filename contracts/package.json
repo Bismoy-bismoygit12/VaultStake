@@ -1,0 +1,19 @@
+{
+  "name": "mylorastake-testnet-contracts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated Sepolia testnet-only staking smart contract package for MyloraStake verification (never deploy to Mainnet).",
+  "scripts": {
+    "compile": "node scripts/compile.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "^5.6.1"
+  },
+  "devDependencies": {
+    "@nomicfoundation/edr": "^0.27.1",
+    "solc": "^0.8.28",
+    "viem": "^2.58.10",
+    "vitest": "^3.0.7"
+  }
+}

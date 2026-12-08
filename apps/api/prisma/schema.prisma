@@ -1,0 +1,1829 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum KycStatus {
+  VERIFIED
+  PENDING
+  REJECTED
+}
+
+enum ExchangeAccountStatus {
+  ACTIVE
+  RESTRICTED
+  SUSPENDED
+}
+
+enum StakingType {
+  FLEXIBLE
+  FIXED
+}
+
+enum RewardDestination {
+  EXCHANGE_WALLET
+  PROTOCOL_COMPOUND
+}
+
+enum PositionStatus {
+  PENDING
+  ACTIVE
+  UNBONDING
+  COMPLETED
+  FAILED
+}
+
+enum OperationState {
+  REQUESTED
+  VALIDATING
+  SUBMITTED
+  PENDING
+  CONFIRMED
+  FAILED
+  REQUIRES_RECONCILIATION
+}
+
+enum TransferDirection {
+  EXCHANGE_TO_STAKING
+  STAKING_TO_EXCHANGE
+}
+
+enum TransactionType {
+  STAKE
+  UNSTAKE
+  REWARD_PAID
+  INTERNAL_TRANSFER
+}
+
+enum TransactionStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+  REQUIRES_RECONCILIATION
+}
+
+enum LedgerBucket {
+  AVAILABLE
+  STAKED
+  UNBONDING
+  REWARD
+  PLATFORM_FEE
+  RETURNED
+}
+
+enum ValidatorHealth {
+  HEALTHY
+  DEGRADED
+  SLASHED
+  OFFLINE
+}
+
+enum AdminRoleType {
+  SUPER_ADMIN
+  OPS_FINANCE
+  SUPPORT_CONTENT
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum CmsStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+// ============================================================================
+// 1. IDENTITY & EXCHANGE INTEGRATION
+// ============================================================================
+
+model ExchangeUserReference {
+  id                  String                @id @default(uuid()) @db.Uuid
+  exchangeUserId      String                @unique @map("exchange_user_id")
+  email               String
+  fullName            String                @map("full_name")
+  countryCode         String                @map("country_code") @db.VarChar(8)
+  kycStatus           KycStatus             @map("kyc_status")
+  accountStatus       ExchangeAccountStatus @map("account_status")
+  isStakingRestricted Boolean               @default(false) @map("is_staking_restricted")
+  restrictionReason   String?               @map("restriction_reason")
+  restrictedAt        DateTime?             @map("restricted_at")
+  restrictedByAdminId String?               @map("restricted_by_admin_id") @db.Uuid
+  lastSyncedAt        DateTime              @default(now()) @map("last_synced_at")
+  primaryWalletAddress String?              @map("primary_wallet_address")
+  primaryChainType    ChainEcosystem?       @map("primary_chain_type")
+  authMethod          String                @default("EXCHANGE_SSO") @map("auth_method")
+  lastLoginAt         DateTime?             @map("last_login_at")
+  createdAt           DateTime              @default(now()) @map("created_at")
+  updatedAt           DateTime              @updatedAt @map("updated_at")
+
+  eligibilitySnapshots UserEligibilitySnapshot[]
+  ssoSessions          SsoSession[]
+  wallets              UserWallet[]
+  walletAuthEvents     WalletAuthEvent[]
+  transactionMonitors  TransactionMonitoring[]
+  termsAcceptances     TermsAcceptance[]
+  positions            StakingPosition[]
+  stakingRequests      StakingRequest[]
+  unstakingRequests    UnstakingRequest[]
+  unbondingRecords     UnbondingRecord[]
+  rewardAllocations    RewardAllocation[]
+  internalTransfers    InternalTransfer[]
+  ledgerEntries        FinancialLedgerEntry[]
+  transactions         StakingTransaction[]
+  notifications        Notification[]
+  notificationPref     NotificationPreference?
+  userPreference       UserPreference?
+  adminNotes           UserAdminNote[]
+  securityEvents       UserSecurityEvent[]
+  supportTickets       SupportTicket[]
+
+  @@index([email])
+  @@index([countryCode])
+  @@map("exchange_user_references")
+}
+
+model UserEligibilitySnapshot {
+  id                  String                @id @default(uuid()) @db.Uuid
+  userRefId           String                @map("user_ref_id") @db.Uuid
+  kycStatus           KycStatus             @map("kyc_status")
+  countryCode         String                @map("country_code") @db.VarChar(8)
+  accountStatus       ExchangeAccountStatus @map("account_status")
+  isCountryRestricted Boolean               @map("is_country_restricted")
+  isEligibleToStake   Boolean               @map("is_eligible_to_stake")
+  ineligibilityReason String?               @map("ineligibility_reason")
+  capturedAt          DateTime              @default(now()) @map("captured_at")
+
+  user ExchangeUserReference @relation(fields: [userRefId], references: [id], onDelete: Cascade)
+
+  @@index([userRefId, capturedAt])
+  @@map("user_eligibility_snapshots")
+}
+
+model SsoSession {
+  id             String    @id @default(uuid()) @db.Uuid
+  userRefId      String    @map("user_ref_id") @db.Uuid
+  jtiHash        String    @unique @map("jti_hash")
+  tokenHash      String    @unique @map("token_hash")
+  ipAddress      String?   @map("ip_address")
+  userAgent      String?   @map("user_agent")
+  expiresAt      DateTime  @map("expires_at")
+  lastActivityAt DateTime  @default(now()) @map("last_activity_at")
+  revokedAt      DateTime? @map("revoked_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  user ExchangeUserReference @relation(fields: [userRefId], references: [id], onDelete: Cascade)
+
+  @@index([userRefId, expiresAt])
+  @@map("sso_sessions")
+}
+
+model TermsAcceptance {
+  id           String   @id @default(uuid()) @db.Uuid
+  userRefId    String   @map("user_ref_id") @db.Uuid
+  termsVersion String   @map("terms_version")
+  riskVersion  String   @map("risk_version")
+  ipAddress    String?  @map("ip_address")
+  userAgent    String?  @map("user_agent")
+  acceptedAt   DateTime @default(now()) @map("accepted_at")
+
+  user ExchangeUserReference @relation(fields: [userRefId], references: [id], onDelete: Cascade)
+
+  @@unique([userRefId, termsVersion, riskVersion])
+  @@index([userRefId, acceptedAt])
+  @@map("terms_acceptances")
+}
+
+model RestrictedCountry {
+  countryCode String   @id @map("country_code") @db.VarChar(8)
+  countryName String   @map("country_name")
+  reason      String
+  isActive    Boolean  @default(true) @map("is_active")
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("restricted_countries")
+}
+
+// ============================================================================
+// 2. STAKING NETWORKS, PROVIDERS, ASSETS & VALIDATORS
+// ============================================================================
+
+model StakingNetwork {
+  id                     String             @id @default(uuid()) @db.Uuid
+  code                   String             @unique
+  name                   String
+  chainId                Int?               @map("chain_id")
+  chainIdentifier        String?            @map("chain_identifier")
+  bech32Prefix           String?            @map("bech32_prefix")
+  networkType            ChainEcosystem     @default(EVM) @map("network_type")
+  nativeCurrencyName     String             @default("Ether") @map("native_currency_name")
+  nativeCurrencySymbol   String             @default("ETH") @map("native_currency_symbol")
+  nativeDecimals             Int                @default(18) @map("native_decimals")
+  logoUrl                    String?            @map("logo_url")
+  explorerTxUrlTemplate      String             @map("explorer_tx_url_template")
+  explorerAddressUrlTemplate String?            @map("explorer_address_url_template")
+  confirmationsRequired      Int                @default(2) @map("confirmations_required")
+  isTestnet              Boolean            @default(false) @map("is_testnet")
+  status                 ChainNetworkStatus @default(INACTIVE) @map("status")
+  supportedWalletsJson   Json               @default("[\"metamask\",\"trustwallet\",\"safepal\",\"walletconnect\"]") @map("supported_wallets_json")
+  rpcVerifiedAt          DateTime?          @map("rpc_verified_at")
+  isUnderMaintenance     Boolean            @default(false) @map("is_under_maintenance")
+  maintenanceMessage     String?            @map("maintenance_message")
+  createdAt              DateTime           @default(now()) @map("created_at")
+  updatedAt              DateTime           @updatedAt @map("updated_at")
+
+  assets              StakingAsset[]
+  validators          Validator[]
+  maintenanceEvents   MaintenanceEvent[]
+  rpcConfigs          BlockchainRpcConfig[]
+  stakingPools        StakingPool[]
+  transactionMonitors TransactionMonitoring[]
+  blockchainEvents    BlockchainEvent[]
+  verificationLogs    NetworkVerificationLog[]
+
+  @@index([chainId])
+  @@index([status])
+  @@map("staking_networks")
+}
+
+model StakingProvider {
+  id           String   @id @default(uuid()) @db.Uuid
+  code         String   @unique
+  name         String
+  custodyModel String   @map("custody_model")
+  custodyNotes String   @map("custody_notes")
+  isActive     Boolean  @default(true) @map("is_active")
+  healthStatus String   @default("HEALTHY") @map("health_status")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  assets     StakingAsset[]
+  validators Validator[]
+
+  @@map("staking_providers")
+}
+
+model StakingAsset {
+  id                         String            @id @default(uuid()) @db.Uuid
+  networkId                  String            @map("network_id") @db.Uuid
+  providerId                 String            @map("provider_id") @db.Uuid
+  ticker                     String
+  normalizedIdentifier       String            @default("") @map("normalized_identifier")
+  name                       String
+  logoUrl                    String            @map("logo_url")
+  description                String
+  stakingType                StakingType       @default(FLEXIBLE) @map("staking_type")
+  minStake                   Decimal           @map("min_stake") @db.Decimal(36, 18)
+  maxStake                   Decimal           @map("max_stake") @db.Decimal(36, 18)
+  unbondingHours             Int               @map("unbonding_hours")
+  partialUnstakeAllowed      Boolean           @default(true) @map("partial_unstake_allowed")
+  rewardAccrualUnbonding     Boolean           @default(false) @map("reward_accrual_during_unbonding")
+  rewardPayoutFrequency      String            @map("reward_payout_frequency")
+  rewardDestination          RewardDestination @default(EXCHANGE_WALLET) @map("reward_destination")
+  platformFeeBps             Int               @map("platform_fee_bps")
+  grossApyBps                Int               @map("gross_apy_bps")
+  netApyBps                  Int               @map("net_apy_bps")
+  referenceUsdPrice          Decimal           @map("reference_usd_price") @db.Decimal(18, 8)
+  priceSource                String?           @map("price_source")
+  priceSyncedAt              DateTime?         @map("price_synced_at")
+  priceStatus                String            @default("UNSYNCED") @map("price_status")
+  slashingRiskSummary        String            @map("slashing_risk_summary")
+  priceRiskSummary           String            @map("price_risk_summary")
+  liquidityRiskSummary       String            @map("liquidity_risk_summary")
+  isActive                   Boolean             @default(true) @map("is_active")
+  isPaused                   Boolean             @default(false) @map("is_paused")
+  pauseReason                String?             @map("pause_reason")
+  contractAddress            String?             @map("contract_address")
+  tokenDecimals              Int                 @default(18) @map("token_decimals")
+  tokenType                  TokenAssetType      @default(NATIVE) @map("token_type")
+  tokenStandard              String              @default("NATIVE") @map("token_standard")
+  explorerContractUrl        String?             @map("explorer_contract_url")
+  tokenStatus                TokenRegistryStatus @default(DRAFT) @map("token_status")
+  isVerified                 Boolean             @default(false) @map("is_verified")
+  isPublished                Boolean             @default(false) @map("is_published")
+  verifiedAt                 DateTime?           @map("verified_at")
+  allowNewStaking            Boolean             @default(false) @map("allow_new_staking")
+  allowUnstaking             Boolean             @default(true) @map("allow_unstaking")
+  allowRewardClaim           Boolean             @default(true) @map("allow_reward_claim")
+  detectedName               String?             @map("detected_name")
+  detectedSymbol             String?             @map("detected_symbol")
+  detectedDecimals           Int?                @map("detected_decimals")
+  detectedTotalSupply        String?             @map("detected_total_supply")
+  detectedStandard           String?             @map("detected_standard")
+  bytecodeHash               String?             @map("bytecode_hash")
+  contractVerifiedSource     String?             @map("contract_verified_source")
+  websiteUrl                 String?             @map("website_url")
+  socialLinksJson            Json?               @map("social_links_json")
+  coingeckoId                String?             @map("coingecko_id")
+  marketPairSymbol           String?             @map("market_pair_symbol")
+  marketDataSource           String?             @map("market_data_source")
+  marketCapUsd               Decimal?            @map("market_cap_usd") @db.Decimal(24, 2)
+  volume24hUsd               Decimal?            @map("volume_24h_usd") @db.Decimal(24, 2)
+  change24hPct               Decimal?            @map("change_24h_pct") @db.Decimal(12, 4)
+  totalSupplyFormatted       String?             @map("total_supply_formatted")
+  circulatingSupplyFormatted String?             @map("circulating_supply_formatted")
+  fieldSourcesJson           Json?               @map("field_sources_json")
+  verificationError          String?             @map("verification_error")
+  createdAt                  DateTime            @default(now()) @map("created_at")
+  updatedAt                  DateTime            @updatedAt @map("updated_at")
+
+  network             StakingNetwork               @relation(fields: [networkId], references: [id])
+  provider            StakingProvider              @relation(fields: [providerId], references: [id])
+  apyHistory          ApyHistory[]
+  positions           StakingPosition[]
+  stakingRequests     StakingRequest[]
+  unstakingRequests   UnstakingRequest[]
+  rewardRecords       RewardRecord[]
+  internalTransfers   InternalTransfer[]
+  transactions        StakingTransaction[]
+  maintenanceEvents   MaintenanceEvent[]
+  rewardReconciles    RewardReconciliationRecord[]
+  stakingPools        StakingPool[]
+  transactionMonitors TransactionMonitoring[]
+  verificationLogs    TokenVerificationLog[]
+
+  @@unique([networkId, normalizedIdentifier])
+  @@index([ticker])
+  @@index([networkId])
+  @@index([isActive, isPaused, isPublished])
+  @@map("staking_assets")
+}
+
+model Validator {
+  id                  String          @id @default(uuid()) @db.Uuid
+  networkId           String          @map("network_id") @db.Uuid
+  providerId          String          @map("provider_id") @db.Uuid
+  name                String
+  operatorAddress     String          @unique @map("operator_address")
+  uptimePct           Decimal         @map("uptime_pct") @db.Decimal(5, 2)
+  commissionBps       Int             @map("commission_bps")
+  totalDelegated      Decimal         @default(0) @map("total_delegated") @db.Decimal(36, 18)
+  slashingEventsCount Int             @default(0) @map("slashing_events_count")
+  healthStatus        ValidatorHealth @default(HEALTHY) @map("health_status")
+  allowNewDelegations Boolean         @default(true) @map("allow_new_delegations")
+  isDefault           Boolean         @default(false) @map("is_default")
+  updatedAt           DateTime        @updatedAt @map("updated_at")
+
+  network   StakingNetwork    @relation(fields: [networkId], references: [id])
+  provider  StakingProvider   @relation(fields: [providerId], references: [id])
+  positions StakingPosition[]
+
+  @@index([networkId, allowNewDelegations])
+  @@map("validators")
+}
+
+model ApyHistory {
+  id                    String   @id @default(uuid()) @db.Uuid
+  assetId               String   @map("asset_id") @db.Uuid
+  grossApyBps           Int      @map("gross_apy_bps")
+  providerCommissionBps Int      @map("provider_commission_bps")
+  platformFeeBps        Int      @map("platform_fee_bps")
+  netApyBps             Int      @map("net_apy_bps")
+  source                String   // PROVIDER | OVERRIDE
+  overrideReason        String?  @map("override_reason")
+  requestedByAdminId    String?  @map("requested_by_admin_id") @db.Uuid
+  approvedByAdminId     String?  @map("approved_by_admin_id") @db.Uuid
+  recordedAt            DateTime @default(now()) @map("recorded_at")
+
+  asset StakingAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@index([assetId, recordedAt])
+  @@map("apy_history")
+}
+
+model MaintenanceEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  networkId   String?   @map("network_id") @db.Uuid
+  assetId     String?   @map("asset_id") @db.Uuid
+  titleEn     String    @map("title_en")
+  titleBn     String    @map("title_bn")
+  messageEn   String    @map("message_en")
+  messageBn   String    @map("message_bn")
+  startsAt    DateTime  @map("starts_at")
+  endsAt      DateTime? @map("ends_at")
+  isActive    Boolean   @default(true) @map("is_active")
+  createdById String?   @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  network StakingNetwork? @relation(fields: [networkId], references: [id])
+  asset   StakingAsset?   @relation(fields: [assetId], references: [id])
+
+  @@index([isActive, startsAt])
+  @@map("maintenance_events")
+}
+
+// ============================================================================
+// 3. STAKING POSITIONS & OPERATION STATE MACHINE
+// ============================================================================
+
+model StakingPosition {
+  id                 String         @id @default(uuid()) @db.Uuid
+  userRefId          String         @map("user_ref_id") @db.Uuid
+  assetId            String         @map("asset_id") @db.Uuid
+  validatorId        String         @map("validator_id") @db.Uuid
+  stakedAmount       Decimal        @default(0) @map("staked_amount") @db.Decimal(36, 18)
+  unbondingAmount    Decimal        @default(0) @map("unbonding_amount") @db.Decimal(36, 18)
+  totalRewardsEarned Decimal        @default(0) @map("total_rewards_earned") @db.Decimal(36, 18)
+  pendingRewards     Decimal        @default(0) @map("pending_rewards") @db.Decimal(36, 18)
+  status             PositionStatus @default(PENDING)
+  startedAt          DateTime?      @map("started_at")
+  completedAt        DateTime?      @map("completed_at")
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
+
+  user              ExchangeUserReference   @relation(fields: [userRefId], references: [id])
+  asset             StakingAsset            @relation(fields: [assetId], references: [id])
+  validator         Validator               @relation(fields: [validatorId], references: [id])
+  stakingRequests   StakingRequest[]
+  unstakingRequests UnstakingRequest[]
+  unbondingRecords  UnbondingRecord[]
+  statusHistory     PositionStatusHistory[]
+  rewardAllocations RewardAllocation[]
+  transactions      StakingTransaction[]
+
+  @@index([userRefId, status])
+  @@index([assetId, status])
+  @@map("staking_positions")
+}
+
+model StakingRequest {
+  id              String         @id @default(uuid()) @db.Uuid
+  idempotencyKey  String         @unique @map("idempotency_key")
+  userRefId       String         @map("user_ref_id") @db.Uuid
+  assetId         String         @map("asset_id") @db.Uuid
+  positionId      String?        @map("position_id") @db.Uuid
+  amount          Decimal        @db.Decimal(36, 18)
+  platformFeeBps  Int            @map("platform_fee_bps")
+  state           OperationState @default(REQUESTED)
+  exchangeRef     String?        @map("exchange_ref")
+  providerRef     String?        @map("provider_ref")
+  txHash          String?        @map("tx_hash")
+  fundsMoved      Boolean        @default(false) @map("funds_moved")
+  twoFaVerifiedAt DateTime       @map("two_fa_verified_at")
+  failureReason   String?        @map("failure_reason")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  user     ExchangeUserReference @relation(fields: [userRefId], references: [id])
+  asset    StakingAsset          @relation(fields: [assetId], references: [id])
+  position StakingPosition?      @relation(fields: [positionId], references: [id])
+
+  @@index([userRefId, state])
+  @@index([state, createdAt])
+  @@index([providerRef])
+  @@map("staking_requests")
+}
+
+model UnstakingRequest {
+  id                 String         @id @default(uuid()) @db.Uuid
+  idempotencyKey     String         @unique @map("idempotency_key")
+  userRefId          String         @map("user_ref_id") @db.Uuid
+  positionId         String         @map("position_id") @db.Uuid
+  assetId            String         @map("asset_id") @db.Uuid
+  amount             Decimal        @db.Decimal(36, 18)
+  state              OperationState @default(REQUESTED)
+  providerRef        String?        @map("provider_ref")
+  txHash             String?        @map("tx_hash")
+  twoFaVerifiedAt    DateTime       @map("two_fa_verified_at")
+  estimatedReturnAt  DateTime       @map("estimated_return_at")
+  failureReason      String?        @map("failure_reason")
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
+
+  user            ExchangeUserReference @relation(fields: [userRefId], references: [id])
+  position        StakingPosition       @relation(fields: [positionId], references: [id])
+  asset           StakingAsset          @relation(fields: [assetId], references: [id])
+  unbondingRecord UnbondingRecord?
+
+  @@index([userRefId, state])
+  @@map("unstaking_requests")
+}
+
+model UnbondingRecord {
+  id                 String    @id @default(uuid()) @db.Uuid
+  unstakingRequestId String    @unique @map("unstaking_request_id") @db.Uuid
+  positionId         String    @map("position_id") @db.Uuid
+  userRefId          String    @map("user_ref_id") @db.Uuid
+  amount             Decimal   @db.Decimal(36, 18)
+  startedAt          DateTime  @default(now()) @map("started_at")
+  estimatedReturnAt  DateTime  @map("estimated_return_at")
+  completedAt        DateTime? @map("completed_at")
+  returnTransferId   String?   @map("return_transfer_id") @db.Uuid
+  status             String    @default("UNBONDING") // UNBONDING | COMPLETED | FAILED
+
+  unstakingRequest UnstakingRequest      @relation(fields: [unstakingRequestId], references: [id])
+  position         StakingPosition       @relation(fields: [positionId], references: [id])
+  user             ExchangeUserReference @relation(fields: [userRefId], references: [id])
+
+  @@index([status, estimatedReturnAt])
+  @@index([userRefId, positionId])
+  @@map("unbonding_records")
+}
+
+model PositionStatusHistory {
+  id         String         @id @default(uuid()) @db.Uuid
+  positionId String         @map("position_id") @db.Uuid
+  fromStatus PositionStatus? @map("from_status")
+  toStatus   PositionStatus @map("to_status")
+  reason     String?
+  recordedAt DateTime       @default(now()) @map("recorded_at")
+
+  position StakingPosition @relation(fields: [positionId], references: [id], onDelete: Cascade)
+
+  @@index([positionId, recordedAt])
+  @@map("position_status_history")
+}
+
+// ============================================================================
+// 4. REWARDS & RECONCILIATION
+// ============================================================================
+
+model RewardRecord {
+  id                String   @id @default(uuid()) @db.Uuid
+  providerRewardRef String   @unique @map("provider_reward_ref")
+  assetId           String   @map("asset_id") @db.Uuid
+  grossAmount       Decimal  @map("gross_amount") @db.Decimal(36, 18)
+  providerFeeAmount Decimal  @map("provider_fee_amount") @db.Decimal(36, 18)
+  platformFeeAmount Decimal  @map("platform_fee_amount") @db.Decimal(36, 18)
+  netDistributed    Decimal  @map("net_distributed") @db.Decimal(36, 18)
+  rewardPeriodStart DateTime @map("reward_period_start")
+  rewardPeriodEnd   DateTime @map("reward_period_end")
+  recordedAt        DateTime @default(now()) @map("recorded_at")
+
+  asset       StakingAsset       @relation(fields: [assetId], references: [id])
+  allocations RewardAllocation[]
+
+  @@index([assetId, rewardPeriodEnd])
+  @@map("reward_records")
+}
+
+model RewardAllocation {
+  id             String   @id @default(uuid()) @db.Uuid
+  rewardRecordId String   @map("reward_record_id") @db.Uuid
+  positionId     String   @map("position_id") @db.Uuid
+  userRefId      String   @map("user_ref_id") @db.Uuid
+  grossAmount    Decimal  @map("gross_amount") @db.Decimal(36, 18)
+  feeAmount      Decimal  @map("fee_amount") @db.Decimal(36, 18)
+  netAmount      Decimal  @map("net_amount") @db.Decimal(36, 18)
+  usdValueAtPay  Decimal  @map("usd_value_at_pay") @db.Decimal(18, 2)
+  txReference    String   @unique @map("tx_reference")
+  payoutStatus   String   @default("PAID") // PENDING | PAID
+  paidAt         DateTime @default(now()) @map("paid_at")
+
+  rewardRecord RewardRecord          @relation(fields: [rewardRecordId], references: [id])
+  position     StakingPosition       @relation(fields: [positionId], references: [id])
+  user         ExchangeUserReference @relation(fields: [userRefId], references: [id])
+
+  @@unique([rewardRecordId, positionId])
+  @@index([userRefId, paidAt])
+  @@index([paidAt])
+  @@index([userRefId, payoutStatus, paidAt])
+  @@map("reward_allocations")
+}
+
+model RewardReconciliationRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  reconcileDate  DateTime @map("reconcile_date") @db.Date
+  assetId        String   @map("asset_id") @db.Uuid
+  providerTotal  Decimal  @map("provider_total") @db.Decimal(36, 18)
+  allocatedTotal Decimal  @map("allocated_total") @db.Decimal(36, 18)
+  discrepancy    Decimal  @db.Decimal(36, 18)
+  status         String   // MATCHED | MISMATCH | FAILED
+  notes          String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  asset StakingAsset @relation(fields: [assetId], references: [id])
+
+  @@unique([reconcileDate, assetId])
+  @@map("reward_reconciliation_records")
+}
+
+// ============================================================================
+// 5. INTERNAL TRANSFERS & IMMUTABLE FINANCIAL LEDGER
+// ============================================================================
+
+model InternalTransfer {
+  id             String            @id @default(uuid()) @db.Uuid
+  idempotencyKey String            @unique @map("idempotency_key")
+  userRefId      String            @map("user_ref_id") @db.Uuid
+  assetId        String            @map("asset_id") @db.Uuid
+  direction      TransferDirection
+  amount         Decimal           @db.Decimal(36, 18)
+  exchangeRef    String?           @unique @map("exchange_ref")
+  status         TransactionStatus @default(PENDING)
+  failureReason  String?           @map("failure_reason")
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  user  ExchangeUserReference @relation(fields: [userRefId], references: [id])
+  asset StakingAsset          @relation(fields: [assetId], references: [id])
+
+  @@index([userRefId, createdAt])
+  @@map("internal_transfers")
+}
+
+model FinancialLedgerEntry {
+  id            String       @id @default(uuid()) @db.Uuid
+  userRefId     String       @map("user_ref_id") @db.Uuid
+  assetTicker   String       @map("asset_ticker")
+  bucket        LedgerBucket
+  deltaAmount   Decimal      @map("delta_amount") @db.Decimal(36, 18)
+  referenceType String       @map("reference_type")
+  referenceId   String       @map("reference_id")
+  description   String
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  user ExchangeUserReference @relation(fields: [userRefId], references: [id])
+
+  @@index([userRefId, assetTicker, createdAt])
+  @@index([referenceType, referenceId])
+  @@map("financial_ledger_entries")
+}
+
+model LedgerReconciliationRecord {
+  id            String   @id @default(uuid()) @db.Uuid
+  reconcileDate DateTime @unique @map("reconcile_date") @db.Date
+  matchedCount  Int      @map("matched_count")
+  missingCount  Int      @map("missing_count")
+  mismatchCount Int      @map("mismatch_count")
+  pendingCount  Int      @map("pending_count")
+  status        String   // MATCHED | ALERT | FAILED
+  detailsJson   Json     @map("details_json")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@map("ledger_reconciliation_records")
+}
+
+// ============================================================================
+// 6. STAKING TRANSACTIONS
+// ============================================================================
+
+model StakingTransaction {
+  id                String            @id @default(uuid()) @db.Uuid
+  userRefId         String            @map("user_ref_id") @db.Uuid
+  assetId           String            @map("asset_id") @db.Uuid
+  positionId        String?           @map("position_id") @db.Uuid
+  txType            TransactionType   @map("tx_type")
+  amount            Decimal           @db.Decimal(36, 18)
+  fee               Decimal           @default(0) @db.Decimal(36, 18)
+  status            TransactionStatus @default(PENDING)
+  blockchainTxHash  String?           @map("blockchain_tx_hash")
+  exchangeRef       String?           @map("exchange_ref")
+  referenceEntityId String?           @map("reference_entity_id")
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+
+  user          ExchangeUserReference    @relation(fields: [userRefId], references: [id])
+  asset         StakingAsset             @relation(fields: [assetId], references: [id])
+  position      StakingPosition?         @relation(fields: [positionId], references: [id])
+  statusHistory TransactionStatusHistory[]
+
+  @@index([userRefId, createdAt])
+  @@index([txType, status])
+  @@index([referenceEntityId])
+  @@map("staking_transactions")
+}
+
+model TransactionStatusHistory {
+  id            String            @id @default(uuid()) @db.Uuid
+  transactionId String            @map("transaction_id") @db.Uuid
+  status        TransactionStatus
+  note          String?
+  recordedAt    DateTime          @default(now()) @map("recorded_at")
+
+  transaction StakingTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([transactionId, recordedAt])
+  @@map("transaction_status_history")
+}
+
+// ============================================================================
+// 7. NOTIFICATIONS & PREFERENCES
+// ============================================================================
+
+model Notification {
+  id        String   @id @default(uuid()) @db.Uuid
+  userRefId String   @map("user_ref_id") @db.Uuid
+  category  String   // STAKING | REWARD | ASSET_NOTICE | SECURITY
+  titleEn   String   @map("title_en")
+  titleBn   String   @map("title_bn")
+  bodyEn    String   @map("body_en")
+  bodyBn    String   @map("body_bn")
+  linkUrl   String?  @map("link_url")
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user ExchangeUserReference @relation(fields: [userRefId], references: [id], onDelete: Cascade)
+
+  @@index([userRefId, isRead, createdAt])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  userRefId            String  @id @map("user_ref_id") @db.Uuid
+  rewardFrequency      String  @default("INDIVIDUAL") @map("reward_frequency")
+  promotionalEnabled   Boolean @default(false) @map("promotional_enabled")
+  informationalEnabled Boolean @default(true) @map("informational_enabled")
+
+  user ExchangeUserReference @relation(fields: [userRefId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
+}
+
+model UserPreference {
+  userRefId           String   @id @map("user_ref_id") @db.Uuid
+  theme               String   @default("dark")
+  locale              String   @default("en")
+  onboardingCompleted Boolean  @default(false) @map("onboarding_completed")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  user ExchangeUserReference @relation(fields: [userRefId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+// ============================================================================
+// 8. ADMIN, RBAC, DUAL-APPROVAL & AUDIT LOGS
+// ============================================================================
+
+model AdminUser {
+  id                  String        @id @default(uuid()) @db.Uuid
+  email               String        @unique
+  fullName            String        @map("full_name")
+  externalSub         String        @unique @map("external_sub")
+  passwordHash        String?       @map("password_hash")
+  role                AdminRoleType
+  permissionsJson     Json?         @map("permissions_json")
+  twoFaEnabled        Boolean       @default(false) @map("two_fa_enabled")
+  twoFaSecretEnc      String?       @map("two_fa_secret_enc")
+  failedLoginAttempts Int           @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime?     @map("locked_until")
+  isActive            Boolean       @default(true) @map("is_active")
+  lastLoginAt         DateTime?     @map("last_login_at")
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
+
+  auditLogs         AdminAuditLog[]
+  requestedActions  ApprovalRequest[]    @relation("ApprovalRequester")
+  reviewedActions   ApprovalRequest[]    @relation("ApprovalReviewer")
+  sessions          AdminSession[]
+  passwordResets    AdminPasswordReset[]
+  assignedTickets   SupportTicket[]      @relation("TicketAssignee")
+  userNotes         UserAdminNote[]
+
+  @@map("admin_users")
+}
+
+model AdminSession {
+  id             String    @id @default(uuid()) @db.Uuid
+  adminUserId    String    @map("admin_user_id") @db.Uuid
+  tokenHash      String    @unique @map("token_hash")
+  ipAddress      String?   @map("ip_address")
+  userAgent      String?   @map("user_agent")
+  expiresAt      DateTime  @map("expires_at")
+  lastActivityAt DateTime  @default(now()) @map("last_activity_at")
+  revokedAt      DateTime? @map("revoked_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  admin AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId, expiresAt])
+  @@map("admin_sessions")
+}
+
+model AdminLoginAttempt {
+  id            String   @id @default(uuid()) @db.Uuid
+  email         String
+  ipAddress     String?  @map("ip_address")
+  userAgent     String?  @map("user_agent")
+  success       Boolean
+  failureReason String?  @map("failure_reason")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([email, createdAt])
+  @@map("admin_login_attempts")
+}
+
+model AdminPasswordReset {
+  id          String    @id @default(uuid()) @db.Uuid
+  adminUserId String    @map("admin_user_id") @db.Uuid
+  tokenHash   String    @unique @map("token_hash")
+  expiresAt   DateTime  @map("expires_at")
+  usedAt      DateTime? @map("used_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  admin AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId, expiresAt])
+  @@map("admin_password_resets")
+}
+
+model UserAdminNote {
+  id          String   @id @default(uuid()) @db.Uuid
+  userRefId   String   @map("user_ref_id") @db.Uuid
+  adminUserId String   @map("admin_user_id") @db.Uuid
+  note        String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user  ExchangeUserReference @relation(fields: [userRefId], references: [id], onDelete: Cascade)
+  admin AdminUser             @relation(fields: [adminUserId], references: [id])
+
+  @@index([userRefId, createdAt])
+  @@map("user_admin_notes")
+}
+
+model UserSecurityEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  userRefId   String   @map("user_ref_id") @db.Uuid
+  eventType   String   @map("event_type")
+  description String
+  ipAddress   String?  @map("ip_address")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user ExchangeUserReference @relation(fields: [userRefId], references: [id], onDelete: Cascade)
+
+  @@index([userRefId, createdAt])
+  @@map("user_security_events")
+}
+
+model ApprovalRequest {
+  id            String         @id @default(uuid()) @db.Uuid
+  actionType    String         @map("action_type") // APY_OVERRIDE | FEE_CHANGE | ASSET_CONFIG
+  targetEntity  String         @map("target_entity")
+  targetId      String         @map("target_id")
+  payloadJson   Json           @map("payload_json")
+  reason        String
+  status        ApprovalStatus @default(PENDING)
+  requestedById String         @map("requested_by_id") @db.Uuid
+  reviewedById  String?        @map("reviewed_by_id") @db.Uuid
+  reviewNote    String?        @map("review_note")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  reviewedAt    DateTime?      @map("reviewed_at")
+
+  requestedBy AdminUser  @relation("ApprovalRequester", fields: [requestedById], references: [id])
+  reviewedBy  AdminUser? @relation("ApprovalReviewer", fields: [reviewedById], references: [id])
+
+  @@index([status, createdAt])
+  @@map("approval_requests")
+}
+
+model AdminAuditLog {
+  id            String   @id @default(uuid()) @db.Uuid
+  adminUserId   String   @map("admin_user_id") @db.Uuid
+  action        String
+  targetType    String   @map("target_type")
+  targetId      String   @map("target_id")
+  previousValue Json?    @map("previous_value")
+  newValue      Json?    @map("new_value")
+  ipAddress     String?  @map("ip_address")
+  sessionId     String?  @map("session_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  admin AdminUser @relation(fields: [adminUserId], references: [id])
+
+  @@index([adminUserId, createdAt])
+  @@index([targetType, targetId])
+  @@map("admin_audit_logs")
+}
+
+// ============================================================================
+// 9. CMS & LOCALIZED CONTENT (EN / BN)
+// ============================================================================
+
+model CmsPage {
+  id               String    @id @default(uuid()) @db.Uuid
+  slug             String    @unique
+  titleEn          String    @map("title_en")
+  titleBn          String    @map("title_bn")
+  bodyEn           String    @map("body_en")
+  bodyBn           String    @map("body_bn")
+  metaTitle        String?   @map("meta_title")
+  metaDescription  String?   @map("meta_description")
+  featuredImageUrl String?   @map("featured_image_url")
+  isLegal          Boolean   @default(false) @map("is_legal")
+  version          String    @default("1.0")
+  status           CmsStatus @default(PUBLISHED)
+  publishedAt      DateTime? @map("published_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  revisions CmsPageRevision[]
+
+  @@map("cms_pages")
+}
+
+model CmsPageRevision {
+  id              String   @id @default(uuid()) @db.Uuid
+  pageId          String   @map("page_id") @db.Uuid
+  version         String
+  titleEn         String   @map("title_en")
+  titleBn         String   @map("title_bn")
+  bodyEn          String   @map("body_en")
+  bodyBn          String   @map("body_bn")
+  editedByAdminId String?  @map("edited_by_admin_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  page CmsPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@index([pageId, createdAt])
+  @@map("cms_page_revisions")
+}
+
+model CmsHomepageConfig {
+  id              String   @id @default("default")
+  heroTitle       String   @map("hero_title")
+  heroDescription String   @map("hero_description")
+  heroImageUrl    String?  @map("hero_image_url")
+  ctaText         String   @map("cta_text")
+  ctaLink         String   @map("cta_link")
+  sectionsJson    Json     @map("sections_json")
+  featuredJson    Json     @map("featured_json")
+  statsJson       Json     @map("stats_json")
+  footerText      String   @map("footer_text")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@map("cms_homepage_configs")
+}
+
+model CmsNavigationItem {
+  id        String   @id @default(uuid()) @db.Uuid
+  location  String   // HEADER | FOOTER
+  label     String
+  href      String
+  sortOrder Int      @default(0) @map("sort_order")
+  isVisible Boolean  @default(true) @map("is_visible")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([location, sortOrder])
+  @@map("cms_navigation_items")
+}
+
+model MediaAsset {
+  id                String   @id @default(uuid()) @db.Uuid
+  fileName          String   @map("file_name")
+  originalName      String   @map("original_name")
+  mimeType          String   @map("mime_type")
+  sizeBytes         Int      @map("size_bytes")
+  url               String
+  storageKey        String   @unique @map("storage_key")
+  storageProvider   String   @map("storage_provider")
+  description       String?
+  uploadedByAdminId String?  @map("uploaded_by_admin_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([mimeType, createdAt])
+  @@map("media_assets")
+}
+
+model BlogPost {
+  id               String    @id @default(uuid()) @db.Uuid
+  slug             String    @unique
+  title            String
+  excerpt          String
+  content          String
+  category         String
+  featuredImageUrl String?   @map("featured_image_url")
+  authorName       String    @map("author_name")
+  status           CmsStatus @default(DRAFT)
+  scheduledAt      DateTime? @map("scheduled_at")
+  publishedAt      DateTime? @map("published_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, publishedAt])
+  @@map("blog_posts")
+}
+
+model HelpArticle {
+  id          String    @id @default(uuid()) @db.Uuid
+  slug        String    @unique
+  category    String
+  titleEn     String    @map("title_en")
+  titleBn     String    @map("title_bn")
+  summaryEn   String    @map("summary_en")
+  summaryBn   String    @map("summary_bn")
+  contentEn   String    @map("content_en")
+  contentBn   String    @map("content_bn")
+  sortOrder   Int       @default(0) @map("sort_order")
+  status      CmsStatus @default(PUBLISHED)
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@map("help_articles")
+}
+
+model FaqItem {
+  id          String    @id @default(uuid()) @db.Uuid
+  category    String
+  questionEn  String    @map("question_en")
+  questionBn  String    @map("question_bn")
+  answerEn    String    @map("answer_en")
+  answerBn    String    @map("answer_bn")
+  sortOrder   Int       @default(0) @map("sort_order")
+  isPublished Boolean   @default(true) @map("is_published")
+  status      CmsStatus @default(PUBLISHED)
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@map("faq_items")
+}
+
+model Announcement {
+  id          String    @id @default(uuid()) @db.Uuid
+  severity    String    @default("INFO") // INFO | WARNING | CRITICAL
+  titleEn     String    @map("title_en")
+  titleBn     String    @map("title_bn")
+  bodyEn      String    @map("body_en")
+  bodyBn      String    @map("body_bn")
+  audience    String    @default("ALL")
+  isVisible   Boolean   @default(true) @map("is_visible")
+  scheduledAt DateTime? @map("scheduled_at")
+  status      CmsStatus @default(PUBLISHED)
+  publishedAt DateTime? @map("published_at")
+  expiresAt   DateTime? @map("expires_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@map("announcements")
+}
+
+model SiteSettings {
+  id                    String   @id @default("default")
+  siteName              String   @default("MyloraStake") @map("site_name")
+  logoUrl               String?  @map("logo_url")
+  faviconUrl            String?  @map("favicon_url")
+  contactEmail          String   @default("support@mylorastake.com") @map("contact_email")
+  socialLinksJson       Json     @map("social_links_json")
+  footerInfo            String   @map("footer_info")
+  maintenanceNotice     String?  @map("maintenance_notice")
+  maintenanceEnabled    Boolean  @default(false) @map("maintenance_enabled")
+  seoTitleDefault       String   @map("seo_title_default")
+  seoDescriptionDefault String   @map("seo_description_default")
+  sessionTtlMinutes     Int      @default(480) @map("session_ttl_minutes")
+  requireAdmin2fa       Boolean  @default(false) @map("require_admin_2fa")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  @@map("site_settings")
+}
+
+model SupportTicket {
+  id              String   @id @default(uuid()) @db.Uuid
+  ticketNumber    String   @unique @map("ticket_number")
+  userRefId       String   @map("user_ref_id") @db.Uuid
+  subject         String
+  category        String
+  priority        String   @default("MEDIUM") // LOW | MEDIUM | HIGH | URGENT
+  status          String   @default("OPEN") // OPEN | IN_PROGRESS | WAITING_USER | RESOLVED | CLOSED
+  assignedAdminId String?  @map("assigned_admin_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user          ExchangeUserReference  @relation(fields: [userRefId], references: [id])
+  assignedAdmin AdminUser?             @relation("TicketAssignee", fields: [assignedAdminId], references: [id])
+  messages      SupportTicketMessage[]
+
+  @@index([status, priority, createdAt])
+  @@map("support_tickets")
+}
+
+model SupportTicketMessage {
+  id             String   @id @default(uuid()) @db.Uuid
+  ticketId       String   @map("ticket_id") @db.Uuid
+  senderType     String   @map("sender_type") // USER | ADMIN
+  senderAdminId  String?  @map("sender_admin_id") @db.Uuid
+  isInternalNote Boolean  @default(false) @map("is_internal_note")
+  message        String
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@map("support_ticket_messages")
+}
+
+model EmailGatewayConfig {
+  id               String    @id @default("default")
+  provider         String    @default("sandbox") // sandbox | smtp | resend | sendgrid | exchange_relay
+  enabled          Boolean   @default(true)
+  fromName         String    @default("MyloraStake") @map("from_name")
+  fromEmail        String    @default("noreply@mylorastake.com") @map("from_email")
+  replyTo          String?   @map("reply_to")
+  smtpHost         String?   @map("smtp_host")
+  smtpPort         Int       @default(587) @map("smtp_port")
+  smtpSecure       Boolean   @default(false) @map("smtp_secure")
+  smtpUser         String?   @map("smtp_user")
+  smtpPassEnc      String?   @map("smtp_pass_enc")
+  apiUrl           String?   @map("api_url")
+  apiKeyEnc        String?   @map("api_key_enc")
+  updatedByAdminId String?   @map("updated_by_admin_id") @db.Uuid
+  lastTestedAt     DateTime? @map("last_tested_at")
+  lastTestStatus   String?   @map("last_test_status") // SUCCESS | FAILED
+  lastTestError    String?   @map("last_test_error")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@map("email_gateway_configs")
+}
+
+// ============================================================================
+// MULTI-EXCHANGE MARKET DATA INFRASTRUCTURE (ADDITIVE MIGRATION 0004)
+// ============================================================================
+
+enum ExchangeCompatibilityClass {
+  FULLY_COMPATIBLE
+  PARTIALLY_COMPATIBLE
+  REST_ONLY
+  WEBSOCKET_ONLY
+  UNSUPPORTED
+  TEMPORARILY_UNAVAILABLE
+}
+
+enum ExchangeHealthStatus {
+  ONLINE
+  DEGRADED
+  OFFLINE
+  RATE_LIMITED
+  GEO_RESTRICTED
+}
+
+enum MarketSourceMode {
+  SINGLE
+  PREFERRED_FALLBACK
+  MULTI_COMPARISON
+}
+
+enum MarketFeedStatus {
+  LIVE
+  DELAYED
+  STALE
+  DISCONNECTED
+  RECONNECTING
+}
+
+enum DiscoveryApprovalStatus {
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+}
+
+model ExchangeProvider {
+  id                   String                     @id @default(uuid()) @db.Uuid
+  slug                 String                     @unique
+  name                 String
+  docsUrl              String                     @map("docs_url")
+  restBaseUrl          String                     @map("rest_base_url")
+  wsBaseUrl            String?                    @map("ws_base_url")
+  classification       ExchangeCompatibilityClass @default(UNSUPPORTED)
+  healthStatus         ExchangeHealthStatus       @default(OFFLINE) @map("health_status")
+  adapterKey           String                     @map("adapter_key")
+  isEnabled            Boolean                    @default(false) @map("is_enabled")
+  isApproved           Boolean                    @default(false) @map("is_approved")
+  isDefault            Boolean                    @default(false) @map("is_default")
+  priority             Int                        @default(100)
+  latencyMs            Int?                       @map("latency_ms")
+  rateLimitRpm         Int                        @default(600) @map("rate_limit_rpm")
+  wsMaxSubscriptions   Int                        @default(50) @map("ws_max_subscriptions")
+  regionRestrictions   String?                    @map("region_restrictions")
+  statusReason         String?                    @map("status_reason")
+  lastHealthCheckAt    DateTime?                  @map("last_health_check_at")
+  lastSuccessfulSyncAt DateTime?                  @map("last_successful_sync_at")
+  createdAt            DateTime                   @default(now()) @map("created_at")
+  updatedAt            DateTime                   @updatedAt @map("updated_at")
+
+  capability   ExchangeCapability?
+  tradingPairs ExchangeTradingPair[]
+  marketCache  MarketDataCache[]
+  marketCandles MarketDataHistory[]
+  syncLogs     ExchangeSyncLog[]
+  healthLogs   ExchangeHealthLog[]
+
+  @@index([isEnabled, isApproved, priority])
+  @@index([classification, healthStatus])
+  @@map("exchange_providers")
+}
+
+model ExchangeCapability {
+  id                     String   @id @default(uuid()) @db.Uuid
+  providerId             String   @unique @map("provider_id") @db.Uuid
+  supportsTicker         Boolean  @default(false) @map("supports_ticker")
+  supports24hStats       Boolean  @default(false) @map("supports_24h_stats")
+  supportsOrderBook      Boolean  @default(false) @map("supports_order_book")
+  supportsRecentTrades   Boolean  @default(false) @map("supports_recent_trades")
+  supportsCandles        Boolean  @default(false) @map("supports_candles")
+  supportsWebSocket      Boolean  @default(false) @map("supports_websocket")
+  requiresAuth           Boolean  @default(false) @map("requires_auth")
+  supportedIntervalsJson Json     @default("[]") @map("supported_intervals_json")
+  endpointSpecJson       Json?    @map("endpoint_spec_json")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  provider ExchangeProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@map("exchange_capabilities")
+}
+
+model ExchangeTradingPair {
+  id                 String   @id @default(uuid()) @db.Uuid
+  providerId         String   @map("provider_id") @db.Uuid
+  normalizedSymbol   String   @map("normalized_symbol")
+  rawSymbol          String   @map("raw_symbol")
+  baseAsset          String   @map("base_asset")
+  quoteAsset         String   @map("quote_asset")
+  isEnabled          Boolean  @default(true) @map("is_enabled")
+  isStakingSupported Boolean  @default(false) @map("is_staking_supported")
+  pricePrecision     Int      @default(8) @map("price_precision")
+  qtyPrecision       Int      @default(8) @map("qty_precision")
+  minNotional        Decimal? @map("min_notional") @db.Decimal(36, 18)
+  lastSeenAt         DateTime @default(now()) @map("last_seen_at")
+
+  provider ExchangeProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, normalizedSymbol])
+  @@index([normalizedSymbol, isEnabled])
+  @@index([baseAsset, quoteAsset])
+  @@map("exchange_trading_pairs")
+}
+
+model ExchangeProviderSettings {
+  id                     String           @id @default("default")
+  activeMode             MarketSourceMode @default(PREFERRED_FALLBACK) @map("active_mode")
+  preferredProviderSlug  String           @default("binance") @map("preferred_provider_slug")
+  fallbackOrderJson      Json             @default("[\"binance\",\"coinbase\",\"okx\",\"bybit\",\"kraken\",\"gateio\",\"bitget\",\"kucoin\",\"htx\",\"bitfinex\"]") @map("fallback_order_json")
+  aggregateEnabled       Boolean          @default(true) @map("aggregate_enabled")
+  aggregateOutlierPct    Decimal          @default(5) @map("aggregate_outlier_pct") @db.Decimal(10, 4)
+  restSyncIntervalSec    Int              @default(30) @map("rest_sync_interval_sec")
+  candleSyncIntervalSec  Int              @default(300) @map("candle_sync_interval_sec")
+  healthCheckIntervalSec Int              @default(60) @map("health_check_interval_sec")
+  discoveryIntervalHours Int              @default(24) @map("discovery_interval_hours")
+  wsReconnectMaxMs       Int              @default(30000) @map("ws_reconnect_max_ms")
+  staleThresholdSec      Int              @default(45) @map("stale_threshold_sec")
+  retentionDays          Int              @default(14) @map("retention_days")
+  updatedByAdminId       String?          @map("updated_by_admin_id") @db.Uuid
+  updatedAt              DateTime         @updatedAt @map("updated_at")
+
+  @@map("exchange_provider_settings")
+}
+
+model MarketDataCache {
+  id               String           @id @default(uuid()) @db.Uuid
+  providerId       String           @map("provider_id") @db.Uuid
+  normalizedSymbol String           @map("normalized_symbol")
+  rawSymbol        String           @map("raw_symbol")
+  lastPrice        Decimal          @map("last_price") @db.Decimal(36, 18)
+  bidPrice         Decimal?         @map("bid_price") @db.Decimal(36, 18)
+  askPrice         Decimal?         @map("ask_price") @db.Decimal(36, 18)
+  open24h          Decimal?         @map("open_24h") @db.Decimal(36, 18)
+  high24h          Decimal?         @map("high_24h") @db.Decimal(36, 18)
+  low24h           Decimal?         @map("low_24h") @db.Decimal(36, 18)
+  change24hAbs     Decimal?         @map("change_24h_abs") @db.Decimal(36, 18)
+  change24hPct     Decimal?         @map("change_24h_pct") @db.Decimal(16, 6)
+  volume24hBase    Decimal?         @map("volume_24h_base") @db.Decimal(36, 18)
+  volume24hQuote   Decimal?         @map("volume_24h_quote") @db.Decimal(36, 18)
+  sourceTimestamp  DateTime         @map("source_timestamp")
+  receivedAt       DateTime         @default(now()) @map("received_at")
+  freshnessStatus  MarketFeedStatus @default(LIVE) @map("freshness_status")
+
+  provider ExchangeProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, normalizedSymbol])
+  @@index([normalizedSymbol, receivedAt])
+  @@map("market_data_cache")
+}
+
+model MarketDataHistory {
+  id               String   @id @default(uuid()) @db.Uuid
+  providerId       String   @map("provider_id") @db.Uuid
+  normalizedSymbol String   @map("normalized_symbol")
+  timeframe        String
+  openTime         DateTime @map("open_time")
+  openPrice        Decimal  @map("open_price") @db.Decimal(36, 18)
+  highPrice        Decimal  @map("high_price") @db.Decimal(36, 18)
+  lowPrice         Decimal  @map("low_price") @db.Decimal(36, 18)
+  closePrice       Decimal  @map("close_price") @db.Decimal(36, 18)
+  volumeBase       Decimal  @map("volume_base") @db.Decimal(36, 18)
+  volumeQuote      Decimal? @map("volume_quote") @db.Decimal(36, 18)
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  provider ExchangeProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, normalizedSymbol, timeframe, openTime])
+  @@index([normalizedSymbol, timeframe, openTime])
+  @@map("market_data_history")
+}
+
+model ExchangeSyncLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  providerId     String?  @map("provider_id") @db.Uuid
+  syncType       String   @map("sync_type") // TICKERS | PAIRS | CANDLES | HEALTH | DISCOVERY
+  status         String // SUCCESS | PARTIAL | FAILED
+  pairsSynced    Int      @default(0) @map("pairs_synced")
+  durationMs     Int      @default(0) @map("duration_ms")
+  endpointCalled String?  @map("endpoint_called")
+  errorMessage   String?  @map("error_message")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  provider ExchangeProvider? @relation(fields: [providerId], references: [id], onDelete: SetNull)
+
+  @@index([providerId, createdAt])
+  @@index([status, createdAt])
+  @@map("exchange_sync_logs")
+}
+
+model ExchangeHealthLog {
+  id             String               @id @default(uuid()) @db.Uuid
+  providerId     String               @map("provider_id") @db.Uuid
+  healthStatus   ExchangeHealthStatus @map("health_status")
+  wsStatus       MarketFeedStatus     @map("ws_status")
+  restStatusCode Int?                 @map("rest_status_code")
+  latencyMs      Int?                 @map("latency_ms")
+  errorRatePct   Decimal              @default(0) @map("error_rate_pct") @db.Decimal(8, 4)
+  details        String?
+  checkedAt      DateTime             @default(now()) @map("checked_at")
+
+  provider ExchangeProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@index([providerId, checkedAt])
+  @@map("exchange_health_logs")
+}
+
+model ExchangeDiscoveryLog {
+  id                String                     @id @default(uuid()) @db.Uuid
+  providerSlug      String                     @map("provider_slug")
+  providerName      String                     @map("provider_name")
+  docsUrl           String                     @map("docs_url")
+  restBaseUrl       String                     @map("rest_base_url")
+  wsBaseUrl         String?                    @map("ws_base_url")
+  classification    ExchangeCompatibilityClass
+  approvalStatus    DiscoveryApprovalStatus    @default(PENDING_REVIEW) @map("approval_status")
+  reportJson        Json                       @map("report_json")
+  failureReason     String?                    @map("failure_reason")
+  reviewedByAdminId String?                    @map("reviewed_by_admin_id") @db.Uuid
+  reviewedAt        DateTime?                  @map("reviewed_at")
+  discoveredAt      DateTime                   @default(now()) @map("discovered_at")
+
+  @@index([providerSlug, discoveredAt])
+  @@index([approvalStatus, discoveredAt])
+  @@map("exchange_discovery_logs")
+}
+
+// ============================================================================
+// REAL WALLET AUTHENTICATION & MULTI-CHAIN NON-CUSTODIAL STAKING (MIGRATION 0005)
+// ============================================================================
+
+enum ChainEcosystem {
+  EVM
+  SOLANA
+  COSMOS
+  BITCOIN
+  CARDANO
+  POLKADOT
+}
+
+enum ChainNetworkStatus {
+  ACTIVE
+  INACTIVE
+  MAINTENANCE
+  DEPRECATED
+  TESTING
+}
+
+enum TokenAssetType {
+  NATIVE
+  CONTRACT
+}
+
+enum TokenRegistryStatus {
+  DRAFT
+  PENDING_VERIFICATION
+  VERIFIED
+  ACTIVE
+  INACTIVE
+  VERIFICATION_FAILED
+  ARCHIVED
+}
+
+enum OnChainTxAction {
+  APPROVE
+  STAKE
+  UNSTAKE
+  CLAIM
+}
+
+enum OnChainTxMonitorStatus {
+  AWAITING_WALLET
+  SUBMITTED
+  PENDING
+  CONFIRMED
+  FAILED
+  REPLACED
+  EXPIRED
+}
+
+model UserWallet {
+  id              String         @id @default(uuid()) @db.Uuid
+  userRefId       String         @map("user_ref_id") @db.Uuid
+  chainType       ChainEcosystem @map("chain_type")
+  address         String
+  checksumAddress String         @map("checksum_address")
+  walletProvider  String         @map("wallet_provider")
+  label           String?
+  isPrimary       Boolean        @default(false) @map("is_primary")
+  verifiedAt      DateTime       @default(now()) @map("verified_at")
+  lastUsedAt      DateTime?      @map("last_used_at")
+  createdAt       DateTime       @default(now()) @map("created_at")
+
+  user ExchangeUserReference @relation(fields: [userRefId], references: [id], onDelete: Cascade)
+
+  syncStates     WalletNetworkSync[]
+  assetBalances  WalletAssetBalance[]
+  onChainTxs     WalletOnChainTransaction[]
+  syncLogs       WalletSyncLog[]
+
+  @@unique([chainType, address])
+  @@index([userRefId, isPrimary])
+  @@map("user_wallets")
+}
+
+model WalletAuthNonce {
+  id         String         @id @default(uuid()) @db.Uuid
+  nonce      String         @unique
+  address    String
+  chainType  ChainEcosystem @map("chain_type")
+  chainId    Int?           @map("chain_id")
+  domain     String
+  message    String
+  ipAddress  String?        @map("ip_address")
+  expiresAt  DateTime       @map("expires_at")
+  consumedAt DateTime?      @map("consumed_at")
+  createdAt  DateTime       @default(now()) @map("created_at")
+
+  @@index([address, expiresAt])
+  @@map("wallet_auth_nonces")
+}
+
+model WalletAuthEvent {
+  id             String         @id @default(uuid()) @db.Uuid
+  userRefId      String         @map("user_ref_id") @db.Uuid
+  chainType      ChainEcosystem @map("chain_type")
+  address        String
+  walletProvider String         @map("wallet_provider")
+  eventType      String         @map("event_type") // LOGIN | LINK | UNLINK | SET_PRIMARY | DISCONNECT
+  ipAddress      String?        @map("ip_address")
+  userAgent      String?        @map("user_agent")
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  user ExchangeUserReference @relation(fields: [userRefId], references: [id], onDelete: Cascade)
+
+  @@index([userRefId, createdAt])
+  @@map("wallet_auth_events")
+}
+
+model BlockchainRpcConfig {
+  id            String    @id @default(uuid()) @db.Uuid
+  networkId     String    @map("network_id") @db.Uuid
+  label         String
+  rpcUrlEnc     String    @map("rpc_url_enc")
+  wsUrlEnc      String?   @map("ws_url_enc")
+  priority      Int       @default(1)
+  isActive      Boolean   @default(true) @map("is_active")
+  lastLatencyMs Int?      @map("last_latency_ms")
+  lastCheckedAt DateTime? @map("last_checked_at")
+  lastError     String?   @map("last_error")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  network StakingNetwork @relation(fields: [networkId], references: [id], onDelete: Cascade)
+
+  @@index([networkId, isActive, priority])
+  @@map("blockchain_rpc_configs")
+}
+
+model StakingPool {
+  id                         String      @id @default(uuid()) @db.Uuid
+  networkId                  String      @map("network_id") @db.Uuid
+  assetId                    String      @map("asset_id") @db.Uuid
+  poolName                   String      @map("pool_name")
+  poolDescription            String?     @map("pool_description")
+  poolLogoUrl                String?     @map("pool_logo_url")
+  stakingModel               StakingType @default(FLEXIBLE) @map("staking_model")
+  contractAddress            String      @map("contract_address")
+  abiJson                    Json?       @map("abi_json")
+  adapterKey                 String      @default("evm_flexible_staking") @map("adapter_key")
+  stakeMethod                String      @default("stake") @map("stake_method")
+  unstakeMethod              String      @default("unstake") @map("unstake_method")
+  claimMethod                String?     @default("claimRewards") @map("claim_method")
+  supportedDurationsJson     Json?       @map("supported_durations_json")
+  lockDurationSec            Int         @default(0) @map("lock_duration_sec")
+  unbondingDurationSec       Int         @default(0) @map("unbonding_duration_sec")
+  earlyWithdrawalRules       String?     @map("early_withdrawal_rules")
+  minAmount                  Decimal     @default(0.01) @map("min_amount") @db.Decimal(36, 18)
+  maxAmount                  Decimal?    @map("max_amount") @db.Decimal(36, 18)
+  maxCapacity                Decimal?    @map("max_capacity") @db.Decimal(36, 18)
+  estimatedApyBps            Int         @default(450) @map("estimated_apy_bps")
+  tvlAmount                  Decimal     @default(0) @map("tvl_amount") @db.Decimal(36, 18)
+  rewardCalcMethod           String      @default("ON_CHAIN_ACCRUED") @map("reward_calc_method")
+  rewardDistributionMethod   String      @default("CLAIMABLE") @map("reward_distribution_method")
+  rewardTokenSymbol          String?     @map("reward_token_symbol")
+  rewardTokenAddress         String?     @map("reward_token_address")
+  rewardTokenDecimals        Int?        @map("reward_token_decimals")
+  rewardContractAddress      String?     @map("reward_contract_address")
+  rewardFundingInfo          String?     @map("reward_funding_info")
+  rewardPoolBalance          Decimal?    @map("reward_pool_balance") @db.Decimal(36, 18)
+  startsAt                   DateTime?   @map("starts_at")
+  endsAt                     DateTime?   @map("ends_at")
+  maxParticipants            Int?        @map("max_participants")
+  tiersJson                  Json?       @map("tiers_json")
+  capabilitiesJson           Json?       @map("capabilities_json")
+  contractVerificationStatus String      @default("PENDING_REVIEW") @map("contract_verification_status")
+  verificationReportJson     Json?       @map("verification_report_json")
+  lastVerifiedAt             DateTime?   @map("last_verified_at")
+  securityReviewStatus       String      @default("UNREVIEWED") @map("security_review_status")
+  riskCategory               String      @default("LOW") @map("risk_category")
+  contractVersion            String      @default("1.0") @map("contract_version")
+  isVerified                 Boolean     @default(false) @map("is_verified")
+  status                     String      @default("INACTIVE")
+  isVisible                  Boolean     @default(true) @map("is_visible")
+  createdAt                  DateTime    @default(now()) @map("created_at")
+  updatedAt                  DateTime    @updatedAt @map("updated_at")
+
+  network             StakingNetwork          @relation(fields: [networkId], references: [id])
+  asset               StakingAsset            @relation(fields: [assetId], references: [id])
+  transactionMonitors TransactionMonitoring[]
+
+  @@index([networkId, status, isVisible])
+  @@index([assetId, status])
+  @@map("staking_pools")
+}
+
+model NetworkVerificationLog {
+  id               String   @id @default(uuid()) @db.Uuid
+  networkId        String   @map("network_id") @db.Uuid
+  rpcLabel         String   @map("rpc_label")
+  ok               Boolean
+  returnedChainId  Int?     @map("returned_chain_id")
+  returnedChainKey String?  @map("returned_chain_key")
+  blockNumber      String?  @map("block_number")
+  latencyMs        Int      @map("latency_ms")
+  errorReason      String?  @map("error_reason")
+  checkedByAdminId String?  @map("checked_by_admin_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  network StakingNetwork @relation(fields: [networkId], references: [id], onDelete: Cascade)
+
+  @@index([networkId, createdAt(sort: Desc)])
+  @@map("network_verification_logs")
+}
+
+model TokenVerificationLog {
+  id               String   @id @default(uuid()) @db.Uuid
+  assetId          String?  @map("asset_id") @db.Uuid
+  networkId        String   @map("network_id") @db.Uuid
+  identifier       String
+  stepStatus       String   @map("step_status")
+  checksJson       Json?    @map("checks_json")
+  detectedJson     Json?    @map("detected_json")
+  errorReason      String?  @map("error_reason")
+  checkedByAdminId String?  @map("checked_by_admin_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  asset StakingAsset? @relation(fields: [assetId], references: [id], onDelete: SetNull)
+
+  @@index([assetId, createdAt(sort: Desc)])
+  @@index([networkId, identifier, createdAt(sort: Desc)])
+  @@map("token_verification_logs")
+}
+
+model TransactionMonitoring {
+  id            String                 @id @default(uuid()) @db.Uuid
+  userRefId     String                 @map("user_ref_id") @db.Uuid
+  networkId     String                 @map("network_id") @db.Uuid
+  assetId       String                 @map("asset_id") @db.Uuid
+  poolId        String?                @map("pool_id") @db.Uuid
+  walletAddress String                 @map("wallet_address")
+  txHash        String                 @map("tx_hash")
+  actionType    OnChainTxAction        @map("action_type")
+  amount        Decimal                @db.Decimal(36, 18)
+  status        OnChainTxMonitorStatus @default(SUBMITTED)
+  confirmations Int                    @default(0)
+  blockNumber   BigInt?                @map("block_number")
+  gasUsed       Decimal?               @map("gas_used") @db.Decimal(36, 0)
+  feePaid       Decimal?               @map("fee_paid") @db.Decimal(36, 18)
+  errorReason   String?                @map("error_reason")
+  submittedAt   DateTime               @default(now()) @map("submitted_at")
+  confirmedAt   DateTime?              @map("confirmed_at")
+  updatedAt     DateTime               @updatedAt @map("updated_at")
+
+  user    ExchangeUserReference @relation(fields: [userRefId], references: [id])
+  network StakingNetwork        @relation(fields: [networkId], references: [id])
+  asset   StakingAsset          @relation(fields: [assetId], references: [id])
+  pool    StakingPool?          @relation(fields: [poolId], references: [id])
+
+  @@unique([networkId, txHash])
+  @@index([status, submittedAt])
+  @@index([userRefId, submittedAt])
+  @@map("transaction_monitoring")
+}
+
+model BlockchainEvent {
+  id              String   @id @default(uuid()) @db.Uuid
+  networkId       String   @map("network_id") @db.Uuid
+  txHash          String   @map("tx_hash")
+  logIndex        Int      @map("log_index")
+  eventName       String   @map("event_name")
+  contractAddress String   @map("contract_address")
+  decodedJson     Json     @map("decoded_json")
+  blockNumber     BigInt   @map("block_number")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  network StakingNetwork @relation(fields: [networkId], references: [id], onDelete: Cascade)
+
+  @@unique([networkId, txHash, logIndex])
+  @@index([contractAddress, blockNumber])
+  @@map("blockchain_events")
+}
+
+// ============================================================================
+// REAL BLOCKCHAIN WALLET BALANCES & HISTORICAL TRANSACTION INDEXING (0009)
+// ============================================================================
+
+enum WalletSyncCoverage {
+  FULL
+  PARTIAL
+  LIMITED
+  SYNCING
+  FAILED
+  UNSUPPORTED
+  UNAVAILABLE
+}
+
+enum WalletAssetStandard {
+  NATIVE
+  ERC20
+  BEP20
+  SPL
+  TOKEN_2022
+  COSMOS_BANK
+  IBC
+  CW20
+  BTC_UTXO
+  ADA_NATIVE
+  ADA_CNT
+  DOT_NATIVE
+}
+
+enum WalletTxDirection {
+  SENT
+  RECEIVED
+  SELF
+  CONTRACT
+  STAKING
+  IBC
+  FAILED
+  OTHER
+}
+
+enum WalletTxCategory {
+  NATIVE_TRANSFER
+  TOKEN_TRANSFER
+  NFT_TRANSFER
+  CONTRACT_INTERACTION
+  STAKING
+  IBC_TRANSFER
+  FAILED
+  OTHER
+}
+
+enum WalletTxStatus {
+  SUCCESS
+  FAILED
+  PENDING
+}
+
+model WalletNetworkSync {
+  id                   String             @id @default(uuid()) @db.Uuid
+  walletId             String             @map("wallet_id") @db.Uuid
+  chainType            ChainEcosystem     @map("chain_type")
+  networkCode          String             @map("network_code")
+  networkName          String             @map("network_name")
+  nativeCurrencySymbol String?            @map("native_currency_symbol")
+  chainId              Int?               @map("chain_id")
+  chainIdentifier      String?            @map("chain_identifier")
+  coverageStatus       WalletSyncCoverage @default(LIMITED) @map("coverage_status")
+  tokenDiscoveryStatus String             @default("PARTIAL") @map("token_discovery_status")
+  detectedAssetCount   Int                @default(0) @map("detected_asset_count")
+  providerUsed         String?            @map("provider_used")
+  cursorJson           Json?              @map("cursor_json")
+  totalSyncedTxs       Int                @default(0) @map("total_synced_txs")
+  latestTxAt           DateTime?          @map("latest_tx_at")
+  syncError            String?            @map("sync_error")
+  lastSyncedAt         DateTime?          @map("last_synced_at")
+  createdAt            DateTime           @default(now()) @map("created_at")
+  updatedAt            DateTime           @updatedAt @map("updated_at")
+
+  wallet UserWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@unique([walletId, networkCode])
+  @@index([walletId, lastSyncedAt])
+  @@map("wallet_sync_states")
+}
+
+model WalletAssetBalance {
+  id                 String              @id @default(uuid()) @db.Uuid
+  walletId           String              @map("wallet_id") @db.Uuid
+  chainType          ChainEcosystem      @map("chain_type")
+  networkCode        String              @map("network_code")
+  networkName        String              @map("network_name")
+  chainId            Int?                @map("chain_id")
+  chainIdentifier    String?             @map("chain_identifier")
+  assetKey           String              @map("asset_key")
+  symbol             String
+  name               String
+  standard           WalletAssetStandard
+  contractAddress    String?             @map("contract_address")
+  decimals           Int
+  balanceRaw         String              @map("balance_raw")
+  balanceFormatted   String              @map("balance_formatted")
+  logoUrl            String?             @map("logo_url")
+  usdPrice           Decimal?            @map("usd_price") @db.Decimal(24, 8)
+  usdValue           Decimal?            @map("usd_value") @db.Decimal(24, 8)
+  change24hPct       Decimal?            @map("change_24h_pct") @db.Decimal(12, 4)
+  priceSource        String?             @map("price_source")
+  discoverySource    String?             @map("discovery_source")
+  verificationStatus String              @default("DETECTED") @map("verification_status")
+  explorerUrl        String?             @map("explorer_url")
+  isTestnet          Boolean             @default(false) @map("is_testnet")
+  isSupportedToken   Boolean             @default(true) @map("is_supported_token")
+  updatedAt          DateTime            @updatedAt @map("updated_at")
+  createdAt          DateTime            @default(now()) @map("created_at")
+
+  wallet UserWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@unique([walletId, networkCode, assetKey])
+  @@index([walletId, networkCode])
+  @@index([chainId, contractAddress])
+  @@map("wallet_asset_balances")
+}
+
+model WalletOnChainTransaction {
+  id                   String            @id @default(uuid()) @db.Uuid
+  walletId             String            @map("wallet_id") @db.Uuid
+  chainType            ChainEcosystem    @map("chain_type")
+  networkCode          String            @map("network_code")
+  networkName          String            @map("network_name")
+  chainId              Int?              @map("chain_id")
+  chainIdentifier      String?           @map("chain_identifier")
+  txHash               String            @map("tx_hash")
+  logKey               String            @default("main") @map("log_key")
+  direction            WalletTxDirection
+  category             WalletTxCategory
+  txTypeLabel          String            @map("tx_type_label")
+  status               WalletTxStatus    @default(SUCCESS)
+  assetSymbol          String?           @map("asset_symbol")
+  assetName            String?           @map("asset_name")
+  tokenStandard        String?           @map("token_standard")
+  tokenContractAddress String?           @map("token_contract_address")
+  tokenDecimals        Int?              @map("token_decimals")
+  amountRaw            String?           @map("amount_raw")
+  amountFormatted      String?           @map("amount_formatted")
+  nativeValueFormatted String?           @map("native_value_formatted")
+  fromAddress          String?           @map("from_address")
+  toAddress            String?           @map("to_address")
+  blockNumberOrSlot    String?           @map("block_number_or_slot")
+  blockTimestamp       DateTime?         @map("block_timestamp")
+  feeFormatted         String?           @map("fee_formatted")
+  feeSymbol            String?           @map("fee_symbol")
+  gasUsed              String?           @map("gas_used")
+  gasPrice             String?           @map("gas_price")
+  explorerUrl          String?           @map("explorer_url")
+  providerUsed         String?           @map("provider_used")
+  metadataJson         Json?             @map("metadata_json")
+  createdAt            DateTime          @default(now()) @map("created_at")
+  updatedAt            DateTime          @updatedAt @map("updated_at")
+
+  wallet UserWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@unique([walletId, networkCode, txHash, logKey])
+  @@index([walletId, blockTimestamp(sort: Desc)])
+  @@index([walletId, networkCode, category, status])
+  @@index([txHash])
+  @@map("wallet_transactions")
+}
+
+model WalletSyncLog {
+  id                 String    @id @default(uuid()) @db.Uuid
+  walletId           String    @map("wallet_id") @db.Uuid
+  networkCode        String    @map("network_code")
+  providerUsed       String?   @map("provider_used")
+  syncStatus         String    @map("sync_status")
+  detectedAssetCount Int       @default(0) @map("detected_asset_count")
+  errorMessage       String?   @map("error_message")
+  startedAt          DateTime  @default(now()) @map("started_at")
+  completedAt        DateTime? @map("completed_at")
+
+  wallet UserWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId, startedAt(sort: Desc)])
+  @@map("wallet_sync_logs")
+}
